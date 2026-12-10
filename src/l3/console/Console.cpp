@@ -176,10 +176,11 @@ std::string format(uint8_t id, const UpstreamTxStats& s)
     snprintf(line, sizeof(line),
              "upstream_tx_stat id=%u txbyt=%llu txpkt=%llu fec=%s "
              "fec_txbyt=%llu fec_txpkt=%llu tx_pending_byt=%llu "
-             "tx_pending_pkt=%llu",
+             "tx_pending_pkt=%llu tx_expired_byt=%llu tx_expired_pkt=%llu",
              static_cast<unsigned>(id), ull(s.bytes), ull(s.packets),
              fec_text(s.fec).c_str(), ull(s.fec_bytes), ull(s.fec_packets),
-             ull(s.pending_bytes), ull(s.pending_packets));
+             ull(s.pending_bytes), ull(s.pending_packets), ull(s.expired_bytes),
+             ull(s.expired_packets));
     return line;
 }
 

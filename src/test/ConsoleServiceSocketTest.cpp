@@ -40,7 +40,7 @@ TEST(ConsoleServiceSocketTest, TaggedPingLuAndBogus)
     EXPECT_EQ(reply,
               "OK:7 N=1\nupstream id=4 txbus=1 rxbus=2 type=UDP rx= "
               "tx=127.0.0.1:9 fec=none fec_timeout=20ms fec_spread=0ms "
-              "quanta=256\n");
+              "quanta=256 tx_max_age=0ms tx_queue_capacity=256\n");
 
     ASSERT_TRUE(harness.exchange(client, "cmd:7 bogus", &reply));
     EXPECT_STREQ(reply.c_str(), "NOK:7 ENOSYS\n");
@@ -340,7 +340,8 @@ TEST(ConsoleServiceSocketTest, UpstreamCommandsOnTheWire)
     ASSERT_TRUE(harness.exchange(client, au.c_str(), &reply));
     EXPECT_EQ(reply, "OK:1 upstream id=6 txbus=3 rxbus=4 type=UDP rx=" + rx +
                          " tx=127.0.0.1:9 fec=block(2,3) fec_timeout=10ms "
-                         "fec_spread=0ms quanta=128\n");
+                         "fec_spread=0ms quanta=128 tx_max_age=0ms "
+                         "tx_queue_capacity=256\n");
     // A port nothing can bind is EIO, as before.
     ASSERT_TRUE(harness.exchange(client,
                                  "cmd:2 au id=7 txbus=5 rxbus=5 type=UDP "
@@ -361,6 +362,21 @@ TEST(ConsoleServiceSocketTest, UpstreamCommandsOnTheWire)
     ASSERT_TRUE(harness.exchange(client, "cmd:4 uu id=6 quanta=512", &reply));
     EXPECT_NE(reply.find("fec=block(3,5)"), std::string::npos) << reply;
     EXPECT_NE(reply.find("quanta=512"), std::string::npos) << reply;
+    ASSERT_TRUE(
+        harness.exchange(client, "cmd:4 uu id=6 tx_max_age=100ms", &reply));
+    EXPECT_NE(reply.find("quanta=512 tx_max_age=100ms"), std::string::npos)
+        << reply;
+    ASSERT_TRUE(harness.exchange(client, "cmd:4 uu id=6 tx_max_age=0", &reply));
+    EXPECT_NE(reply.find("tx_max_age=0ms"), std::string::npos) << reply;
+    ASSERT_TRUE(
+        harness.exchange(client, "cmd:4 uu id=6 tx_max_age=10001", &reply));
+    EXPECT_EQ(reply, "NOK:4 EINVAL\n");
+    ASSERT_TRUE(harness.exchange(client, "cmd:4 uu id=6 tx_max_age=x", &reply));
+    EXPECT_EQ(reply, "NOK:4 EINVAL\n");
+    // The queue capacity is fixed at add: update does not take it.
+    ASSERT_TRUE(
+        harness.exchange(client, "cmd:4 uu id=6 tx_queue_capacity=8", &reply));
+    EXPECT_EQ(reply, "NOK:4 EINVAL\n");
     ASSERT_TRUE(harness.exchange(client, "cmd:5 uu id=6", &reply));
     EXPECT_EQ(reply, "NOK:5 EINVAL\n");
     ASSERT_TRUE(

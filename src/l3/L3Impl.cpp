@@ -209,13 +209,19 @@ bool L3Impl::use_host_reactors(const std::string& io,
     return true;
 }
 
+static_assert(k_tx_max_age_ms_max == winject::k_upstream_tx_max_age_ms_max,
+              "core and public tx_max_age limits differ");
+static_assert(k_tx_queue_capacity_max ==
+                  winject::k_upstream_tx_queue_capacity_max,
+              "core and public tx_queue_capacity limits differ");
+
 bool L3Impl::add_upstream_config(const UpstreamConfig& uc)
 {
     if (!radio)
     {
         return false;
     }
-    auto tx_queue = tx_mux.make_tx_queue();
+    auto tx_queue = tx_mux.make_tx_queue(uc.tx_queue_capacity);
     std::shared_ptr<UpstreamLink> up;
     try
     {
@@ -434,6 +440,9 @@ api::UpstreamSpec L3Impl::upstream_spec_at(size_t index) const
                                                     : api::Transport::udp;
     spec.reactor = uc.reactor;
     spec.rx_queue_capacity = uc.rx_queue_capacity;
+    spec.tx_max_age = std::chrono::milliseconds(
+        endpoint != nullptr ? endpoint->tx_max_age_ms() : uc.tx_max_age_ms);
+    spec.tx_queue_capacity = uc.tx_queue_capacity;
     if (endpoint != nullptr)
     {
         spec.rx = endpoint->endpoint_rx();
@@ -470,7 +479,10 @@ api::Status L3Impl::add_upstream(const api::UpstreamSpec& spec)
         return error_status(k_eexist);
     }
     if (spec.quanta == 0 || spec.rx_queue_capacity == 0 ||
-        spec.fec.timeout.count() < 0)
+        spec.fec.timeout.count() < 0 || spec.tx_max_age.count() < 0 ||
+        spec.tx_max_age.count() > k_tx_max_age_ms_max ||
+        spec.tx_queue_capacity == 0 ||
+        spec.tx_queue_capacity > k_tx_queue_capacity_max)
     {
         return error_status(k_einval);
     }
@@ -480,6 +492,8 @@ api::Status L3Impl::add_upstream(const api::UpstreamSpec& spec)
     uc.bus_rx = spec.bus_rx;
     uc.scheduler_budget = spec.quanta;
     uc.rx_queue_capacity = spec.rx_queue_capacity;
+    uc.tx_max_age_ms = static_cast<int>(spec.tx_max_age.count());
+    uc.tx_queue_capacity = spec.tx_queue_capacity;
     uc.endpoint = EndpointAddress{spec.rx, spec.tx};
     if (spec.transport == api::Transport::queue)
     {
@@ -571,7 +585,12 @@ L3Impl::Result<api::UpstreamSpec> L3Impl::update_upstream(
     {
         return error_result<api::UpstreamSpec>(k_enoent);
     }
-    if (!patch.fec && !patch.quanta)
+    if (!patch.fec && !patch.quanta && !patch.tx_max_age)
+    {
+        return error_result<api::UpstreamSpec>(k_einval);
+    }
+    if (patch.tx_max_age && (patch.tx_max_age->count() < 0 ||
+                             patch.tx_max_age->count() > k_tx_max_age_ms_max))
     {
         return error_result<api::UpstreamSpec>(k_einval);
     }
@@ -624,6 +643,16 @@ L3Impl::Result<api::UpstreamSpec> L3Impl::update_upstream(
             }
             return error_result<api::UpstreamSpec>(k_eio);
         }
+    }
+    if (patch.tx_max_age)
+    {
+        // Cannot fail; last, so a failed FEC change leaves it untouched.
+        candidate.tx_max_age_ms = static_cast<int>(patch.tx_max_age->count());
+        if (index < upstreams.size() && upstreams[index] != nullptr)
+        {
+            upstreams[index]->set_tx_max_age_ms(candidate.tx_max_age_ms);
+        }
+        LOG_INF("upstream-%zu tx_max_age=%dms", index, candidate.tx_max_age_ms);
     }
     cfg.upstreams[index] = candidate;
     return value_result(upstream_spec_at(index));
@@ -692,6 +721,7 @@ L3Impl::Result<api::UpstreamTxStats> L3Impl::upstream_tx_stats(uint8_t id) const
         s.fec_bytes = endpoint->fec_air_tx_bytes();
         s.fec_packets = endpoint->fec_air_tx_packets();
         endpoint->tx_pending_stats(&s.pending_packets, &s.pending_bytes);
+        endpoint->tx_queue_expired(&s.expired_packets, &s.expired_bytes);
     }
     return value_result(s);
 }
@@ -813,6 +843,17 @@ void L3Impl::refresh_host_metrics()
             .get_metrics<MetricU64>("upstream_" + std::to_string(view.id) +
                                     "_tx_queue_drops")
             ->store(up->tx_queue_drops());
+        uint64_t expired_pkt = 0;
+        uint64_t expired_byt = 0;
+        up->tx_queue_expired(&expired_pkt, &expired_byt);
+        metrics_registry
+            .get_metrics<MetricU64>("upstream_" + std::to_string(view.id) +
+                                    "_tx_queue_expired")
+            ->store(expired_pkt);
+        metrics_registry
+            .get_metrics<MetricU64>("upstream_" + std::to_string(view.id) +
+                                    "_tx_queue_expired_bytes")
+            ->store(expired_byt);
         metrics_registry
             .get_metrics<MetricU64>("upstream_" + std::to_string(view.id) +
                                     "_rx_queue_evictions")

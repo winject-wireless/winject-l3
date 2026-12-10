@@ -22,6 +22,8 @@ UpstreamLink::UpstreamLink(std::shared_ptr<Reactor> reactor,
             "upstream requires reactor and nonempty TX queue");
     }
     host_rx_queue->set_capacity(upstream_config.rx_queue_capacity);
+    this->radio_tx_queue->set_max_age(
+        std::chrono::milliseconds(upstream_config.tx_max_age_ms));
     if (upstream_config.bus_tx == 0)
     {
         throw std::invalid_argument("upstream requires nonzero bus_tx");
@@ -233,6 +235,17 @@ bool UpstreamLink::set_fec(const UpstreamConfig& next)
     upstream_config.fec_spread_ms = next.fec_spread_ms;
     return true;
 }
+void UpstreamLink::set_tx_max_age_ms(int ms)
+{
+    radio_tx_queue->set_max_age(std::chrono::milliseconds(ms));
+    upstream_config.tx_max_age_ms = ms;
+}
+
+void UpstreamLink::tx_queue_expired(uint64_t* packets, uint64_t* bytes) const
+{
+    radio_tx_queue->expired_stats(packets, bytes);
+}
+
 void UpstreamLink::tx_pending_stats(uint64_t* packets, uint64_t* bytes) const
 {
     uint64_t p = 0, b = 0, qp = 0, qb = 0;

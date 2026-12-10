@@ -199,6 +199,23 @@ Status Upstream::set_quanta(size_t quanta)
     return update(patch).status;
 }
 
+Result<std::chrono::milliseconds> Upstream::tx_max_age() const
+{
+    const auto s = spec();
+    if (!s.ok())
+    {
+        return error_result<std::chrono::milliseconds>(s.status.error);
+    }
+    return value_result(s.value.tx_max_age);
+}
+
+Status Upstream::set_tx_max_age(std::chrono::milliseconds age)
+{
+    UpstreamPatch patch;
+    patch.tx_max_age = age;
+    return update(patch).status;
+}
+
 Result<UpstreamSpec> Upstream::update(const UpstreamPatch& patch)
 {
     const uint8_t id = upstream_id;

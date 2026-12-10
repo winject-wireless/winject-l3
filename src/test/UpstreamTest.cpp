@@ -726,6 +726,59 @@ TEST_F(UpstreamTest, TxOverflowKeepsNewestAndCountsDrops)
     EXPECT_EQ(bytes(*tx->pop()),
               bytes(lc_packet(packet({2, 3}), false, 1)));
 }
+TEST_F(UpstreamTest, TxMaxAgeDropsStaleShardsAndCountsThemApart)
+{
+    auto now = BoundedLossyQueue::Clock::time_point{};
+    tx = std::make_shared<BoundedLossyQueue>(1024,
+                                             bfc::config::function<void()>{},
+                                             [&now]
+                                             {
+                                                 return now;
+                                             });
+    cfg.tx_max_age_ms = 100;
+    create_queue();
+    EXPECT_EQ(up->tx_max_age_ms(), 100);
+    app_tx_queue->push(packet({1}));
+    app_tx_queue->push(packet({2, 3}));
+    pump_cv();
+    uint64_t count = 0, size = 0;
+    up->tx_pending_stats(&count, &size);
+    EXPECT_EQ(count, 2u);
+    now += std::chrono::milliseconds(101);
+    app_tx_queue->push(packet({4}));
+    pump_cv();
+    up->tx_pending_stats(&count, &size);
+    EXPECT_EQ(count, 1u);
+    uint64_t expired = 0, expired_bytes = 0;
+    up->tx_queue_expired(&expired, &expired_bytes);
+    EXPECT_EQ(expired, 2u);
+    EXPECT_EQ(expired_bytes, 5u + 6u);  // LC prefix (4) + 1 and + 2
+    EXPECT_EQ(up->tx_queue_drops(), 0u);
+    EXPECT_EQ(bytes(*tx->pop()), bytes(lc_packet(packet({4}), false, 2)));
+}
+
+TEST_F(UpstreamTest, TxMaxAgeChangesLive)
+{
+    auto now = BoundedLossyQueue::Clock::time_point{};
+    tx = std::make_shared<BoundedLossyQueue>(1024,
+                                             bfc::config::function<void()>{},
+                                             [&now]
+                                             {
+                                                 return now;
+                                             });
+    create_queue();
+    EXPECT_EQ(up->tx_max_age_ms(), 0);
+    app_tx_queue->push(packet({1}));
+    pump_cv();
+    now += std::chrono::seconds(5);
+    EXPECT_EQ(tx->size(), 1u);
+    up->set_tx_max_age_ms(50);
+    EXPECT_EQ(up->tx_max_age_ms(), 50);
+    EXPECT_EQ(tx->size(), 0u);
+    uint64_t expired = 0;
+    up->tx_queue_expired(&expired, nullptr);
+    EXPECT_EQ(expired, 1u);
+}
 TEST_F(UpstreamTest, RxOverflowIsLossyAndKeepsNewest)
 {
     cfg.rx_queue_capacity = 1;

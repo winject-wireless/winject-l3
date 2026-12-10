@@ -92,6 +92,13 @@ The scheduler creates a bounded `BoundedLossyQueue` through `TxMux::make_tx_queu
 and the caller passes it to the upstream constructor. Raw packets and encoded
 shards are pushed immediately into this queue; there are no upstream TX pull,
 size or availability methods. Queue push automatically requests scheduler work.
+`upstream-N.tx_queue_capacity` (`UpstreamSpec::tx_queue_capacity`, default
+256, fixed at add) sizes this queue; the FEC write stream is sized from it.
+`upstream-N.tx_max_age_ms` (`UpstreamSpec::tx_max_age`, live) puts a latency
+limit on this queue: an entry queued longer than that is dropped when the
+scheduler or a push next looks at the queue, and counted in `expired_stats()`
+(not as an eviction). The queue stamps each entry on push, so the limit also
+applies to entries already queued when it changes. 0 = no limit.
 The scheduler peeks/pops the queue directly while respecting airtime pacing,
 scheduling budgets and frame capacity. Its queue wake binding is safe if a
 producer retains the queue after scheduler destruction.

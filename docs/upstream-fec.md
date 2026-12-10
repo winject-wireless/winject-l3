@@ -37,7 +37,7 @@ bytes (was 1445); an FEC upstream up to **1438** (unchanged).
   `fec.spread_ms` from its first datagram, and consecutive blocks interleave. See
   [fec-spreading.md](fec-spreading.md) for when that helps: against fades in time, not against
   bursts that take back-to-back datagrams.
-- Raw and FEC slots share one 1024-packet radio TX queue; overflow drops the oldest
+- Raw and FEC slots share one radio TX queue (`tx_queue_capacity`, default 256 packets); overflow drops the oldest
   (`upstream_<id>_tx_queue_drops`).
 - Parity waiting for its release time lives in the write stream and is not in `tx_pending_*`,
   which now reports the radio queue only.

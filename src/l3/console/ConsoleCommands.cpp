@@ -40,6 +40,8 @@ struct UpstreamLine
     int fec_timeout_ms = 0;
     int fec_spread_ms = 0;
     size_t quanta = 0;
+    int tx_max_age_ms = 0;
+    size_t tx_queue_capacity = 256;
 };
 
 constexpr const char k_help_text[] =
@@ -47,10 +49,11 @@ constexpr const char k_help_text[] =
     "ping|p\n"
     "add_upstream|au id=<u8> txbus=<u8> rxbus=<u8> type=<UDP> "
     "rx=<address:port> tx=<interface:port> fec=<NONE|BLOCK> k=<n> n=<n> "
-    "fec_timeout=<ms> fec_spread=<ms> quanta=<bytes>\n"
+    "fec_timeout=<ms> fec_spread=<ms> quanta=<bytes> [tx_max_age=<ms>] "
+    "[tx_queue_capacity=<packets>]\n"
     "list_upstream|lu [ids=<u8>,...]\n"
     "update_upstream|uu id=<u8> [fec= k= n= fec_timeout= fec_spread= "
-    "quanta=]\n"
+    "quanta= tx_max_age=]\n"
     "remove_upstream|ru id=<u8>\n"
     "list_upstream_rx_stat|lur [ids=<u8>,...]\n"
     "list_upstream_tx_stat|lut [ids=<u8>,...]\n"
@@ -254,6 +257,35 @@ bool parse_upstream_spec(char* save, UpstreamLine* spec, bool require_all,
             have_quanta = true;
             continue;
         }
+        if (mplane_parse_kv(a, "tx_max_age=", &value))
+        {
+            int ms = 0;
+            if (!console_parse_duration_ms(value, &ms) ||
+                ms > winject::k_upstream_tx_max_age_ms_max)
+            {
+                if (err != nullptr)
+                {
+                    *err = k_einval;
+                }
+                return false;
+            }
+            spec->tx_max_age_ms = ms;
+            continue;
+        }
+        if (mplane_parse_kv(a, "tx_queue_capacity=", &value) &&
+            mplane_parse_u(value, &v))
+        {
+            if (v == 0 || v > winject::k_upstream_tx_queue_capacity_max)
+            {
+                if (err != nullptr)
+                {
+                    *err = k_einval;
+                }
+                return false;
+            }
+            spec->tx_queue_capacity = static_cast<size_t>(v);
+            continue;
+        }
         if (err != nullptr)
         {
             *err = k_einval;
@@ -301,14 +333,15 @@ void append_upstream_line(std::string* out, const UpstreamLine& u)
     char fec_buf[32];
     console_format_fec_display(u.fec, u.fec_k, u.fec_n, fec_buf,
                                sizeof(fec_buf));
-    char buf[384];
+    char buf[448];
     snprintf(buf, sizeof(buf),
              "upstream id=%u txbus=%u rxbus=%u type=%s rx=%s tx=%s fec=%s "
-             "fec_timeout=%dms fec_spread=%dms quanta=%zu",
+             "fec_timeout=%dms fec_spread=%dms quanta=%zu tx_max_age=%dms "
+             "tx_queue_capacity=%zu",
              static_cast<unsigned>(u.id), static_cast<unsigned>(u.bus_tx),
              static_cast<unsigned>(u.bus_rx), u.type.c_str(), u.rx.c_str(),
-             u.tx.c_str(), fec_buf, u.fec_timeout_ms, u.fec_spread_ms,
-             u.quanta);
+             u.tx.c_str(), fec_buf, u.fec_timeout_ms, u.fec_spread_ms, u.quanta,
+             u.tx_max_age_ms, u.tx_queue_capacity);
     if (!out->empty())
     {
         *out += '\n';
@@ -373,6 +406,8 @@ UpstreamLine line_of(const winject::UpstreamSpec& u)
     line.fec_timeout_ms = static_cast<int>(u.fec.timeout.count());
     line.fec_spread_ms = static_cast<int>(u.fec.spread.count());
     line.quanta = u.quanta;
+    line.tx_max_age_ms = static_cast<int>(u.tx_max_age.count());
+    line.tx_queue_capacity = u.tx_queue_capacity;
     return line;
 }
 
@@ -601,6 +636,8 @@ void ConsoleCommands::handle(const L3& l3, const char* line, Reply reply,
         add.fec.timeout = std::chrono::milliseconds(spec.fec_timeout_ms);
         add.fec.spread = std::chrono::milliseconds(spec.fec_spread_ms);
         add.quanta = spec.quanta;
+        add.tx_max_age = std::chrono::milliseconds(spec.tx_max_age_ms);
+        add.tx_queue_capacity = spec.tx_queue_capacity;
         const auto added = l3.upstreams().add(add);
         if (!added.ok())
         {
@@ -672,6 +709,8 @@ void ConsoleCommands::handle(const L3& l3, const char* line, Reply reply,
         int fec_spread_ms = 0;
         bool have_quanta = false;
         size_t quanta = 0;
+        bool have_max_age = false;
+        int max_age_ms = 0;
         for (char* a = strtok_r(nullptr, " \t", &save); a != nullptr;
              a = strtok_r(nullptr, " \t", &save))
         {
@@ -741,6 +780,17 @@ void ConsoleCommands::handle(const L3& l3, const char* line, Reply reply,
                 have_quanta = true;
                 continue;
             }
+            if (mplane_parse_kv(a, "tx_max_age=", &value))
+            {
+                if (!console_parse_duration_ms(value, &max_age_ms) ||
+                    max_age_ms > winject::k_upstream_tx_max_age_ms_max)
+                {
+                    reply(nok(k_einval));
+                    return;
+                }
+                have_max_age = true;
+                continue;
+            }
             reply(nok(k_einval));
             return;
         }
@@ -757,7 +807,7 @@ void ConsoleCommands::handle(const L3& l3, const char* line, Reply reply,
         }
         const bool fec_field =
             have_fec || have_k || have_n || have_timeout || have_spread;
-        if (!fec_field && !have_quanta)
+        if (!fec_field && !have_quanta && !have_max_age)
         {
             reply(nok(k_einval));
             return;
@@ -804,6 +854,10 @@ void ConsoleCommands::handle(const L3& l3, const char* line, Reply reply,
         if (have_quanta)
         {
             patch.quanta = quanta;
+        }
+        if (have_max_age)
+        {
+            patch.tx_max_age = std::chrono::milliseconds(max_age_ms);
         }
         const auto updated = up.value.update(patch);
         if (!updated.ok())

@@ -72,7 +72,18 @@ struct UpstreamConfig
     // Parity spread: a block's data and parity span this long from its first
     // datagram (0 .. 250; 0 sends parity right behind the block's data).
     int fec_spread_ms = 0;
+    // A shard or datagram waiting in the radio TX queue longer than this is
+    // dropped instead of sent (0 = no limit; 0 .. k_tx_max_age_ms_max). Bounds
+    // the queueing delay when the air cannot keep up.
+    int tx_max_age_ms = 0;
+    // Capacity of the radio TX queue, in datagrams or shards; the oldest is
+    // dropped when it is full (1 .. k_tx_queue_capacity_max). Fixed for the
+    // upstream's life. The FEC write stream is sized from it too.
+    size_t tx_queue_capacity = 256;
 };
+
+inline constexpr int k_tx_max_age_ms_max = 10000;
+inline constexpr size_t k_tx_queue_capacity_max = 16384;
 
 }  // namespace winject::core
 
