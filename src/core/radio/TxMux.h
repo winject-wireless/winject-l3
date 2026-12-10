@@ -100,7 +100,7 @@ private:
     std::shared_ptr<QueueWake> queue_wake;
     RadioUpstreamTable& table;
     PhyMode phy{};
-    uint32_t gap_us = 28;
+    uint32_t gap_us = 80;
     uint32_t pacing_credit_us = 0;
     // The bound reactor's minimum_timer_step(); 1 until start().
     uint64_t reactor_step_us = 1;
