@@ -148,13 +148,18 @@ uint32_t phy_txtime_us(const PhyMode& m, size_t psdu_bytes)
     return 36u + 4u * n_sym + se;
 }
 
+// The wait before each frame is DIFS (SIFS + two slots): 20 us slots for
+// DSSS/CCK, 9 us for OFDM. The random backoff that follows is left out: the
+// C6 sends injected frames about 70-80 us apart (CCK 11M, measured with
+// unpaced full-size frames, 2026-12-10: 1500 B every 1272 us against 1190 us
+// of airtime), not DIFS plus half a contention window (360 us).
 uint32_t phy_default_gap_us(const PhyMode& m)
 {
     if (m.family == PhyFamily::dsss)
     {
-        return 360u;
+        return 50u;  // SIFS 10 + 2 * 20
     }
-    return m.band_2g4 ? 96u : 102u;
+    return m.band_2g4 ? 28u : 34u;  // SIFS 10 / 16 + 2 * 9
 }
 
 }  // namespace winject::core

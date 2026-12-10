@@ -309,13 +309,13 @@ TEST(TxMuxTest, ForwardsPreframedFecFlagPerSdu)
     }
 }
 
-// Full frame at OFDM 24M: 530 us airtime + 96 us gap, at 90 % = 696 us.
+// Full frame at OFDM 24M: 530 us airtime + 28 us gap (DIFS), at 90 % = 620 us.
 TEST(TxMuxTest, PacingIntervalIsAirtimePlusGapOverNinetyPercent)
 {
     TxMuxHarness h(4096, "OFDM_24M");
     EXPECT_EQ(h.mux().pacing_txtime_full_us(), 530u);
-    EXPECT_EQ(h.mux().pacing_gap_us(), 96u);
-    EXPECT_EQ(h.mux().pacing_interval_full_us(), 696u);
+    EXPECT_EQ(h.mux().pacing_gap_us(), 28u);
+    EXPECT_EQ(h.mux().pacing_interval_full_us(), 620u);
 }
 
 // Each MPDU is spaced by its whole on-air size (802.11 header + slots + FCS),
@@ -332,7 +332,7 @@ TEST(TxMuxTest, BacklogDrainsAtPacedRate)
     ASSERT_TRUE(phy_mode_from_name("OFDM_24M", 1, &mode));
     const size_t mpdu_len = WIFI_HDR_LEN + LCHeader::k_len + k_sdu;
     const uint32_t iv_us =
-        ((phy_txtime_us(mode, mpdu_len + 4) + 96) * 100 + 89) / 90;
+        ((phy_txtime_us(mode, mpdu_len + 4) + 28) * 100 + 89) / 90;
 
     // Time only the reactor run: setup before it (slow under TSan) is idle
     // time the mux may make up by at most two intervals.
@@ -376,7 +376,7 @@ TEST(TxMuxTest, SmallBudgetDoesNotCapRate)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     h.mux().start(h.reactor());
     h.mux().request_tick();
-    // ~669 us per frame: ~27 ms paced; 40 x 5 ms = 200 ms if the share capped
+    // ~594 us per frame: ~24 ms paced; 40 x 5 ms = 200 ms if the share capped
     // each wake to one frame.
     EXPECT_EQ(h.wait_received(k_frames, std::chrono::milliseconds(80)),
               k_frames);
@@ -440,7 +440,7 @@ TEST(TxMuxTest, CoarseTimerUsesReportedStepAndKeepsPacedThroughput)
             cv.wake_up(std::move(fn));
         }
     } coarse;
-    for (int i = 0; i < 100; ++i)
+    for (int i = 0; i < 200; ++i)
     {
         h.up().push_sdu(make_sdu(1400, i));
     }
@@ -460,12 +460,12 @@ TEST(TxMuxTest, CoarseTimerUsesReportedStepAndKeepsPacedThroughput)
     h.mux().stop();
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
                              std::chrono::steady_clock::now() - start).count();
-    // About 90 full SDUs fit in 60 ms; one per millisecond would deliver ~60.
+    // About 100 full SDUs fit in 60 ms; one per millisecond would deliver ~60.
     // Allow scheduling noise, while catching that throughput regression.
-    const size_t expected = std::min<size_t>(100, elapsed / 669 + 1);
+    const size_t expected = std::min<size_t>(200, elapsed / 594 + 1);
     // The schedule starts at set_phy_mode(), before start(): the first wakeup
     // may make up that lag up to the 3 ms credit (3 coarse steps).
-    const size_t credit_frames = 3000 / 669 + 1;
+    const size_t credit_frames = 3000 / 594 + 1;
     EXPECT_GE(h.received_count() * 4, expected * 3);
     EXPECT_LE(h.received_count(), expected + credit_frames + 2);
     EXPECT_GT(coarse.timer.positive_arms, 0u);
@@ -522,9 +522,9 @@ TEST(TxMuxTest, TickLateCoarseTimerKeepsPacedThroughput)
     h.mux().stop();
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
                              std::chrono::steady_clock::now() - start).count();
-    // ~150 full SDUs fit in 100 ms at the paced rate; the clamped schedule
-    // delivered 140-142.
-    const size_t expected = std::min<size_t>(200, elapsed / 669 + 1);
+    // ~168 full SDUs fit in 100 ms at the paced rate; the clamped schedule
+    // delivered ~93 % of that.
+    const size_t expected = std::min<size_t>(200, elapsed / 594 + 1);
     EXPECT_GE(h.received_count() * 100, expected * 97);
     EXPECT_LE(h.received_count(), expected + 4);
 }
