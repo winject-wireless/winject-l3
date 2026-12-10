@@ -618,6 +618,11 @@ L3Impl::Result<api::UpstreamSpec> L3Impl::update_upstream(
             return error_result<api::UpstreamSpec>(k_einval);
         }
     }
+    if (patch.tx_max_age &&
+        (index >= upstreams.size() || upstreams[index] == nullptr))
+    {
+        return error_result<api::UpstreamSpec>(k_eio);  // stopped upstream
+    }
     // Both applied to the running upstream (nothing restarts), quanta first:
     // if the FEC change then fails, the budget goes back, so the call changes
     // all or nothing.
@@ -646,12 +651,10 @@ L3Impl::Result<api::UpstreamSpec> L3Impl::update_upstream(
     }
     if (patch.tx_max_age)
     {
-        // Cannot fail; last, so a failed FEC change leaves it untouched.
+        // Cannot fail (the upstream exists, checked above); last, so a failed
+        // FEC change leaves it untouched.
         candidate.tx_max_age_ms = static_cast<int>(patch.tx_max_age->count());
-        if (index < upstreams.size() && upstreams[index] != nullptr)
-        {
-            upstreams[index]->set_tx_max_age_ms(candidate.tx_max_age_ms);
-        }
+        upstreams[index]->set_tx_max_age_ms(candidate.tx_max_age_ms);
         LOG_INF("upstream-%zu tx_max_age=%dms", index, candidate.tx_max_age_ms);
     }
     cfg.upstreams[index] = candidate;
