@@ -148,13 +148,21 @@ uint32_t phy_txtime_us(const PhyMode& m, size_t psdu_bytes)
     return 36u + 4u * n_sym + se;
 }
 
+// The wait between frames. The ESP32-C6 sends injected CCK 11M frames about
+// 82 us apart (measured with unpaced full-size frames, 2026-12-10: 1500 B every
+// 1272 us against 1190 us of airtime), which is DIFS plus a little, not DIFS
+// plus half a contention window (360 us). DSSS/CCK therefore uses DIFS
+// (SIFS 10 + two 20 us slots). OFDM and HT are not measured; they use the
+// measured C6 turnaround (80 us) so that pacing never runs faster than the
+// radio can send, which matters most for the short airtimes of fast modes. The
+// standard's DIFS there (28 us at 2.4 GHz, 34 us at 5 GHz) is lower.
 uint32_t phy_default_gap_us(const PhyMode& m)
 {
     if (m.family == PhyFamily::dsss)
     {
-        return 360u;
+        return 50u;
     }
-    return m.band_2g4 ? 96u : 102u;
+    return 80u;
 }
 
 }  // namespace winject::core

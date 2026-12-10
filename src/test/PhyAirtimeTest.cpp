@@ -50,3 +50,15 @@ TEST(PhyAirtimeTest, EveryTableNameResolves)
         EXPECT_GT(phy_txtime_us(m, 1504), 0u);
     }
 }
+
+// DSSS/CCK pace at DIFS (measured C6 spacing 82 us at CCK 11M); OFDM/HT use
+// the measured C6 turnaround until they are measured themselves.
+TEST(PhyAirtimeTest, DefaultGapByFamilyAndBand)
+{
+    using winject::core::phy_default_gap_us;
+    EXPECT_EQ(phy_default_gap_us(mode("DSS_1M_L")), 50u);
+    EXPECT_EQ(phy_default_gap_us(mode("CCK_11M_S")), 50u);
+    EXPECT_EQ(phy_default_gap_us(mode("OFDM_24M")), 80u);
+    EXPECT_EQ(phy_default_gap_us(mode("OFDM_MCS7_SGI")), 80u);
+    EXPECT_EQ(phy_default_gap_us(mode("OFDM_24M", 36)), 80u);
+}

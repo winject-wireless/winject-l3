@@ -33,6 +33,17 @@ submits them through WifiUdp. Pacing still uses:
 (whole-frame airtime, including FCS, + modulation gap) / 90%
 ```
 
+The gap is 50 µs for DSSS/CCK (DIFS: SIFS + two 20 µs slots) and 80 µs for
+OFDM and HT. No average backoff is added. Only CCK 11M was measured: the
+ESP32-C6 sends unpaced full-size injected frames 1272 µs apart against 1190 µs
+of airtime, an 82 µs gap, where the old model's 360 µs (DIFS plus half a
+contention window) paced about 26 % below what the radio can do. The 80 µs for
+OFDM and HT is that measured turnaround, used as a floor because those modes
+are not measured yet and their short airtimes would otherwise be paced faster
+than the radio can send (the standard's DIFS is 28 µs at 2.4 GHz, 34 µs at
+5 GHz). The 90 % share is the only other margin. Without a backoff the TX side
+contends less politely than the standard against other traffic on the channel.
+
 The previous credit of up to two full-frame intervals remains. A callback emits
 at most eight MPDUs before yielding; if catch-up work remains due, it schedules
 another timer turn. If pacing closes, one timer is armed for the next deadline.

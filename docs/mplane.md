@@ -137,7 +137,7 @@ Counters are monotonic for the lifetime of the manager process. Diff two snapsho
 | `radio_proto_ok` | `1` when the connected radio's protocol `X.Y` matches the manager; `0` while unknown or mismatched |
 | `radio_version` | Radio `vX.Y.Z` from `version`, or `-` while unknown |
 | `tx_send_fail_mpdu`, `tx_send_fail_byt` | MPDUs the manager could not send to the radio (for example over 1472 bytes, or a socket error) |
-| `tx_pacing_txtime_us`, `tx_pacing_gap_us`, `tx_pacing_interval_us` | TX pacing in use for a full frame: modelled airtime, inter-frame gap, and the resulting spacing ((airtime + gap) / 90 %) |
+| `tx_pacing_txtime_us`, `tx_pacing_gap_us`, `tx_pacing_interval_us` | TX pacing in use for a full frame: modelled airtime, inter-frame gap (50 µs DSSS/CCK, 80 µs OFDM and HT; no backoff), and the resulting spacing ((airtime + gap) / 90 %) |
 | `rx_drop_domain` | Forwarded frames that are not winject frames of this domain |
 | `rx_drop_bus` | Slots whose LC bus matches no upstream `rx_bus` |
 | `upstream_<id>_air_rx_gap_loss` | Air RX sequence gaps on upstream `<id>` |
