@@ -251,6 +251,8 @@ upstream-0.tx_bus           = b2
 upstream-0.rx_bus           = a1
 upstream-0.scheduler_budget = 4096
 upstream-0.rx_queue_capacity = 17
+upstream-0.tx_max_age_ms    = 120
+upstream-0.tx_queue_capacity = 77
 upstream-0.rx               = 127.0.0.1:22081
 upstream-0.fec.type         = RS_BLOCK_ERASURE
 upstream-0.fec.k            = 10
@@ -268,7 +270,86 @@ upstream-0.fec.spread_ms    = 30
     EXPECT_EQ(cfg.upstreams[0].fec_timeout_ms, 25);
     EXPECT_EQ(cfg.upstreams[0].fec_spread_ms, 30);
     EXPECT_EQ(cfg.upstreams[0].rx_queue_capacity, 17u);
+    EXPECT_EQ(cfg.upstreams[0].tx_max_age_ms, 120);
+    EXPECT_EQ(cfg.upstreams[0].tx_queue_capacity, 77u);
     std::remove(path.c_str());
+}
+
+TEST(ConfigTest, TxMaxAgeRangeAndDefault)
+{
+    const std::string base = R"(
+radio.dplane        = 192.168.32.1:9000
+radio.mplane        = 192.168.32.1:22
+radio.channel       = 1
+radio.modulation    = OFDM_24M
+radio.power         = 20
+winject.domain        = 1234
+upstream.size = 1
+upstream-0.mode             = UDP_SERVER_FORWARDING
+upstream-0.tx_bus           = b2
+upstream-0.rx_bus           = a1
+upstream-0.scheduler_budget = 4096
+upstream-0.rx               = 127.0.0.1:22081
+)";
+    const auto load = [&](const std::string& extra, std::string* err)
+    {
+        const std::string path = write_conf(base + extra);
+        Config cfg;
+        const bool ok = cfg.load(path, err);
+        std::remove(path.c_str());
+        return std::make_pair(
+            ok, cfg.upstreams.empty() ? -1 : cfg.upstreams[0].tx_max_age_ms);
+    };
+    std::string err;
+    auto r = load("", &err);
+    EXPECT_TRUE(r.first) << err;
+    EXPECT_EQ(r.second, 0);
+    r = load("upstream-0.tx_max_age_ms = 10000\n", &err);
+    EXPECT_TRUE(r.first) << err;
+    EXPECT_EQ(r.second, 10000);
+    EXPECT_FALSE(load("upstream-0.tx_max_age_ms = 10001\n", &err).first);
+    EXPECT_NE(err.find("tx_max_age_ms"), std::string::npos) << err;
+    EXPECT_FALSE(load("upstream-0.tx_max_age_ms = -5\n", &err).first);
+    EXPECT_FALSE(load("upstream-0.tx_max_age_ms = abc\n", &err).first);
+}
+
+TEST(ConfigTest, TxQueueCapacityRangeAndDefault)
+{
+    const std::string base = R"(
+radio.dplane        = 192.168.32.1:9000
+radio.mplane        = 192.168.32.1:22
+radio.channel       = 1
+radio.modulation    = OFDM_24M
+radio.power         = 20
+winject.domain        = 1234
+upstream.size = 1
+upstream-0.mode             = UDP_SERVER_FORWARDING
+upstream-0.tx_bus           = b2
+upstream-0.rx_bus           = a1
+upstream-0.scheduler_budget = 4096
+upstream-0.rx               = 127.0.0.1:22081
+)";
+    const auto load = [&](const std::string& extra, std::string* err)
+    {
+        const std::string path = write_conf(base + extra);
+        Config cfg;
+        const bool ok = cfg.load(path, err);
+        std::remove(path.c_str());
+        return std::make_pair(ok, cfg.upstreams.empty()
+                                      ? size_t{0}
+                                      : cfg.upstreams[0].tx_queue_capacity);
+    };
+    std::string err;
+    auto r = load("", &err);
+    EXPECT_TRUE(r.first) << err;
+    EXPECT_EQ(r.second, 256u);
+    r = load("upstream-0.tx_queue_capacity = 16384\n", &err);
+    EXPECT_TRUE(r.first) << err;
+    EXPECT_EQ(r.second, 16384u);
+    EXPECT_FALSE(load("upstream-0.tx_queue_capacity = 0\n", &err).first);
+    EXPECT_NE(err.find("tx_queue_capacity"), std::string::npos) << err;
+    EXPECT_FALSE(load("upstream-0.tx_queue_capacity = 16385\n", &err).first);
+    EXPECT_FALSE(load("upstream-0.tx_queue_capacity = x\n", &err).first);
 }
 
 TEST(ConfigTest, FecRejectsBadKn)

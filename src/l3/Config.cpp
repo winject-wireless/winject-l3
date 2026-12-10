@@ -428,6 +428,28 @@ bool Config::load(const std::string& path, std::string* error)
             }
             u.rx_queue_capacity = *capacity;
         }
+        const auto max_age_key = key_of(i, "tx_max_age_ms");
+        if (parser.arg(max_age_key))
+        {
+            const auto age = parser.as<unsigned>(max_age_key);
+            if (!age || *age > static_cast<unsigned>(k_tx_max_age_ms_max))
+            {
+                *error = "invalid " + max_age_key;
+                return false;
+            }
+            u.tx_max_age_ms = static_cast<int>(*age);
+        }
+        const auto tx_cap_key = key_of(i, "tx_queue_capacity");
+        if (parser.arg(tx_cap_key))
+        {
+            const auto cap = parser.as<unsigned>(tx_cap_key);
+            if (!cap || *cap == 0 || *cap > k_tx_queue_capacity_max)
+            {
+                *error = "invalid " + tx_cap_key;
+                return false;
+            }
+            u.tx_queue_capacity = *cap;
+        }
         const std::string rx_key = key_of(i, "rx");
         const std::string tx_key = key_of(i, "tx");
         const std::string legacy_bind = key_of(i, "bind_address");
@@ -625,6 +647,17 @@ bool Config::validate(std::string* error) const
         {
             return fail("invalid upstream-" + std::to_string(i) +
                         ".rx_queue_capacity");
+        }
+        if (u.tx_queue_capacity == 0 ||
+            u.tx_queue_capacity > k_tx_queue_capacity_max)
+        {
+            return fail("invalid upstream-" + std::to_string(i) +
+                        ".tx_queue_capacity");
+        }
+        if (u.tx_max_age_ms < 0 || u.tx_max_age_ms > k_tx_max_age_ms_max)
+        {
+            return fail("invalid upstream-" + std::to_string(i) +
+                        ".tx_max_age_ms");
         }
         if (u.scheduler_budget == 0)
         {

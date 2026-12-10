@@ -79,6 +79,8 @@ UpstreamSpec upstream_spec_of(const Config& cfg,
     spec.fec.spread = std::chrono::milliseconds(u.fec_spread_ms);
     spec.quanta = u.scheduler_budget;
     spec.rx_queue_capacity = u.rx_queue_capacity;
+    spec.tx_max_age = std::chrono::milliseconds(u.tx_max_age_ms);
+    spec.tx_queue_capacity = u.tx_queue_capacity;
     if (cfg.on_upstream_queue)
     {
         const size_t index = u.index;

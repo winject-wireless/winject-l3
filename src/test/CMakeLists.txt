@@ -57,6 +57,7 @@ add_executable(winject-tests
     OneShotTimerTest.cpp
     BwtestTest.cpp
     L3ApiTest.cpp
+    BoundedLossyQueueAgeTest.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../apps/bwtest/Bwtest.cpp
     ${WINJECT_CORE_SOURCES}
     ${WINJECT_L3_SOURCES}

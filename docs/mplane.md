@@ -80,24 +80,25 @@ Procedure for a new connection:
 
 | Request | Description | Response |
 |---|---|---|
-| `add_upstream\|au id=<u8> txbus=<u8> rxbus=<u8> type=UDP rx=<address:port> tx=<address:port> fec=<NONE\|BLOCK> k=<n> n=<n> fec_timeout=<ms> fec_spread=<ms> quanta=<bytes>` | Add an upstream. `type` must be `UDP`. `rx` only = server mode (bind), `tx` only = client mode (send to), both = static | `OK upstream id=<u8> txbus=<u8> rxbus=<u8> type=UDP rx=<address:port> tx=<address:port> fec=none\|block(<k>,<n>) fec_timeout=<n>ms fec_spread=<n>ms quanta=<bytes>` |
+| `add_upstream\|au id=<u8> txbus=<u8> rxbus=<u8> type=UDP rx=<address:port> tx=<address:port> fec=<NONE\|BLOCK> k=<n> n=<n> fec_timeout=<ms> fec_spread=<ms> quanta=<bytes> [tx_max_age=<ms>] [tx_queue_capacity=<packets>]` | Add an upstream. `type` must be `UDP`. `rx` only = server mode (bind), `tx` only = client mode (send to), both = static | `OK upstream id=<u8> txbus=<u8> rxbus=<u8> type=UDP rx=<address:port> tx=<address:port> fec=none\|block(<k>,<n>) fec_timeout=<n>ms fec_spread=<n>ms quanta=<bytes> tx_max_age=<n>ms tx_queue_capacity=<n>` |
 | `list_upstream\|lu [ids=<u8>,...]` | List upstreams, optionally only the given ids | `N=<count>`, then one `upstream id=...` line per upstream (same fields as above) |
-| `update_upstream\|uu id=<u8> [fec=<NONE\|BLOCK>] [k=<n>] [n=<n>] [fec_timeout=<ms>] [fec_spread=<ms>] [quanta=<bytes>]` | Change FEC or scheduling of an existing upstream | Same as `add_upstream` |
+| `update_upstream\|uu id=<u8> [fec=<NONE\|BLOCK>] [k=<n>] [n=<n>] [fec_timeout=<ms>] [fec_spread=<ms>] [quanta=<bytes>] [tx_max_age=<ms>]` | Change FEC, scheduling or the TX latency limit of an existing upstream | Same as `add_upstream` |
 | `remove_upstream\|ru id=<u8>` | Remove an upstream | `OK` |
 
-`fec_timeout` accepts a number of milliseconds with an optional `ms` suffix (`50` or `50ms`). It closes a partial FEC block that long after its first datagram (at least 1 ms with FEC). `fec_spread` (same format, 0–250 ms, default 0) spreads each block's parity so that its shards span that long from its first datagram; see [upstream-fec.md](upstream-fec.md). `quanta` is the upstream's scheduling share per TX pass, in bytes of SDU plus its 4-byte LC header (config key `scheduler_budget`). An upstream may always send its first SDU of a pass even when it is larger than `quanta`, so a small `quanta` slows an upstream but never blocks it.
+`fec_timeout` accepts a number of milliseconds with an optional `ms` suffix (`50` or `50ms`). It closes a partial FEC block that long after its first datagram (at least 1 ms with FEC). `fec_spread` (same format, 0–250 ms, default 0) spreads each block's parity so that its shards span that long from its first datagram; see [upstream-fec.md](upstream-fec.md). `quanta` is the upstream's scheduling share per TX pass, in bytes of SDU plus its 4-byte LC header (config key `scheduler_budget`). An upstream may always send its first SDU of a pass even when it is larger than `quanta`, so a small `quanta` slows an upstream but never blocks it. `tx_max_age` (milliseconds with an optional `ms` suffix, 0–10000, default 0 = off; config key `tx_max_age_ms`) is a latency limit on the upstream's radio TX queue: a datagram or FEC shard that has waited longer than that is dropped instead of sent. Without it a full queue (256 packets by default) can hold hundreds of milliseconds of video when the air cannot keep up (256 × the pacing interval, about 330 ms at CCK 11M). Expired packets are counted apart from capacity drops (`tx_expired_pkt` / `tx_expired_byt` in `lut`, `upstream_<id>_tx_queue_expired`). It changes live, like the FEC settings. `tx_queue_capacity` (1–16384 packets, default 256; config key `tx_queue_capacity`) is the size of that queue: when it is full the oldest packet is dropped (`upstream_<id>_tx_queue_drops`). It is set when the upstream is added and fixed afterwards (`update_upstream` rejects it), as the FEC write stream is sized from it. A small queue and `tx_max_age` both bound the delay: the queue by count, the age limit by time, which does not depend on the modulation.
 
 ### Statistics
 
 | Request | Description | Response |
 |---|---|---|
 | `list_upstream_rx_stat\|lur [ids=<u8>,...]` | RX counters per upstream | `N=<count> T=<epoch µs>`, then per upstream: `upstream_rx_stat id=<u8> rxbyt=<u64> rxpkt=<u64> rx_oversize=<u64> rxgap=<u64> fec=... fec_rec=<u64> fec_lost=<u64> fec_rxbyt=<u64> fec_rxpkt=<u64> fec_rxgap=<u64> rx_push_drop=<u64> fec_given_up=<u64> fec_late=<u64> fec_drops=<u64> fec_spread_ms=<f> fec_jitter_ms=<f> air_rxpkt=<u64> air_rxbyt=<u64>`. `air_rxpkt`/`air_rxbyt`: every slot taken from the air (plain and FEC, before recovery) and its bytes. `rxgap`: slots missing from the LC sequence (air loss, all types). FEC receive: `fec_rec` data shards rebuilt from parity, `fec_lost` blocks that lost data plus bad shards, `fec_rxbyt`/`fec_rxpkt` FEC slots received, `fec_rxgap` app datagrams lost after FEC, `fec_given_up` blocks given up at their deadline, `fec_late` data shards that came behind the release point, `fec_drops` datagrams the receiver dropped for want of room, `fec_spread_ms`/`fec_jitter_ms` the sender's parity spread and the arrival jitter as measured (250 / 0 until two blocks). `rx_push_drop` (queue mode): deliveries that evicted the oldest datagram from the app RX queue; 0 otherwise |
-| `list_upstream_tx_stat\|lut [ids=<u8>,...]` | TX counters per upstream, including what is still queued | `N=<count> T=<epoch µs>`, then per upstream: `upstream_tx_stat id=<u8> txbyt=<u64> txpkt=<u64> fec=... fec_txbyt=<u64> fec_txpkt=<u64> tx_pending_byt=<u64> tx_pending_pkt=<u64>` |
+| `list_upstream_tx_stat\|lut [ids=<u8>,...]` | TX counters per upstream, including what is still queued | `N=<count> T=<epoch µs>`, then per upstream: `upstream_tx_stat id=<u8> txbyt=<u64> txpkt=<u64> fec=... fec_txbyt=<u64> fec_txpkt=<u64> tx_pending_byt=<u64> tx_pending_pkt=<u64> tx_expired_byt=<u64> tx_expired_pkt=<u64>` |
 | `get_metrics\|gm [keys=<key>,...]` | Snapshot of manager and d-plane counters (§ `get_metrics` keys), optionally filtered by a comma-separated key list | `N=<count> T=<epoch µs>`, then one `key=value` line per metric |
 
 - `rx_oversize`: application datagrams dropped because they exceed 1444 bytes (`k_stream_payload_max`), or 1438 with FEC.
 - `rxgap`: air RX sequence gaps (lost slot payloads on this upstream's bus).
 - `tx_pending_byt` / `tx_pending_pkt`: bytes and datagrams waiting in the upstream's TX queue, not yet sent to the radio.
+- `tx_expired_byt` / `tx_expired_pkt`: bytes and datagrams dropped from that queue for exceeding `tx_max_age` (counted apart from capacity drops). Expiry is lazy: it happens when the queue is next pushed, popped or read, so a stalled radio shows them when something looks.
 
 ### Radio
 
@@ -151,7 +152,8 @@ Counters are monotonic for the lifetime of the manager process. Diff two snapsho
 | `upstream_<id>_app_delivery_no_peer` | Datagram deliveries dropped because a UDP server has not learned a peer |
 | `upstream_<id>_app_delivery_closed` | Delivery attempts that raced transport close |
 | `upstream_<id>_app_delivery_evictions` | Old output-queue entries evicted while accepting new entries |
-| `upstream_<id>_tx_queue_drops` | Oldest raw datagrams or encoded shards evicted from the bounded 1024-packet upstream TX queue |
+| `upstream_<id>_tx_queue_drops` | Oldest raw datagrams or encoded shards evicted from the bounded upstream TX queue (`tx_queue_capacity`, default 256) |
+| `upstream_<id>_tx_queue_expired`, `upstream_<id>_tx_queue_expired_bytes` | Datagrams or shards (and their bytes) dropped from that queue for waiting longer than `tx_max_age`; not counted in `tx_queue_drops` |
 | `upstream_<id>_rx_queue_evictions` | Oldest air payloads evicted from the upstream's radio RX inbox by the demux |
 | `upstream_<id>_app_tx_queue_evictions` | Oldest app datagrams evicted from the app TX queue by a UDP receive (queue upstreams: counted by the app) |
 | `upstream_<id>_air_rx_fec_unexpected` | FEC shards (LC type fec) received on upstream `<id>` while its FEC is disabled; still decoded. Non-zero means the two ends disagree on `fec.type` |
@@ -179,7 +181,7 @@ int rc = winject::L3::run(cfg, [&](const winject::L3& l3) {
 |---|---|---|
 | `add_upstream` / `remove_upstream` | `l3.upstreams().add(UpstreamSpec)` / `remove(id)` | `Result<Upstream>` / `Status` |
 | `list_upstream` | `upstreams().list()` or `get(id)`, then `Upstream::spec()` | `Result<UpstreamSpec>` |
-| `update_upstream` | `Upstream::update(UpstreamPatch)`, or `set_fec` / `set_quanta` | `Result<UpstreamSpec>` |
+| `update_upstream` | `Upstream::update(UpstreamPatch)`, or `set_fec` / `set_quanta` / `set_tx_max_age` | `Result<UpstreamSpec>` |
 | `list_upstream_rx_stat` / `_tx_stat` | `Upstream::rx_stats()` / `tx_stats()` | `Result<Upstream{Rx,Tx}Stats>` |
 | `get_metrics` | `l3.metrics(keys)` | `Result<vector<Metric>>` |
 | `radio_device` | `l3.radios().get()`, then `Radio::device()` / `set_device(RadioDevice)` | `Result<RadioDevice>` / `Status` |
@@ -274,6 +276,8 @@ TX pacing is not configurable: it follows `radio.modulation` at 90 % of its airt
 | `upstream-N.tx_bus` | Bus stamped on this upstream's air traffic: 1–2 hex digits, non-zero (for example `b2`). `bus_tx` and `upstream_tx-N.bus` are rejected |
 | `upstream-N.rx_bus` | Bus whose air traffic is delivered to this upstream. At least one of `tx_bus` / `rx_bus` is required. `bus_rx` and `upstream_rx-N.bus` are rejected |
 | `upstream-N.scheduler_budget` | Scheduling share per TX pass, bytes (default 256; console `quanta`) |
+| `upstream-N.tx_queue_capacity` | Capacity of the upstream's radio TX queue in packets (1–16384, default 256; fixed once added; console `tx_queue_capacity`) |
+| `upstream-N.tx_max_age_ms` | Latency limit on the upstream's radio TX queue: older datagrams and shards are dropped unsent (0–10000, default 0 = off; console `tx_max_age`) |
 | `upstream-N.fec.type` | `NONE` or `RS_BLOCK_ERASURE` |
 | `upstream-N.fec.k`, `upstream-N.fec.n` | Data and total shards per block (`1 ≤ k < n ≤ 31`; 5-bit fields in the shard header) |
 | `upstream-N.fec.timeout_ms` | Close a partial block this long after its first datagram (default 20; at least 1 with FEC) |

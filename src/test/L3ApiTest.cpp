@@ -270,6 +270,19 @@ TEST(L3ApiTest, ApplyBuildsTheConfigAndHandlesWork)
 
     EXPECT_TRUE(up.set_quanta(512).ok());
     EXPECT_EQ(up.quanta().value, 512u);
+
+    EXPECT_EQ(up.tx_max_age().value.count(), 0);
+    EXPECT_TRUE(up.set_tx_max_age(std::chrono::milliseconds(100)).ok());
+    EXPECT_EQ(up.tx_max_age().value.count(), 100);
+    EXPECT_EQ(up.spec().value.tx_max_age.count(), 100);
+    EXPECT_EQ(up.set_tx_max_age(std::chrono::milliseconds(10001)).error,
+              "EINVAL");
+    EXPECT_EQ(up.set_tx_max_age(std::chrono::milliseconds(-1)).error, "EINVAL");
+    EXPECT_EQ(up.tx_max_age().value.count(), 100);
+    const auto tx = up.tx_stats();
+    ASSERT_TRUE(tx.ok());
+    EXPECT_EQ(tx.value.expired_packets, 0u);
+    EXPECT_TRUE(up.set_tx_max_age(std::chrono::milliseconds(0)).ok());
     api::UpstreamPatch empty;
     EXPECT_EQ(up.update(empty).status.error, "EINVAL");
     api::Fec fec;
@@ -413,6 +426,28 @@ TEST(L3ApiTest, OnQueueRunsOnTheL3ThreadAndCallsAreEdeadlk)
     spec.bus_rx = 6;
     spec.on_queue = nullptr;
     EXPECT_EQ(t.l3.upstreams().add(spec).status.error, "EINVAL");
+}
+
+TEST(L3ApiTest, TxQueueCapacityIsSetAtAddAndRangeChecked)
+{
+    FakeRadio radio;
+    TestL3 t;
+    ASSERT_TRUE(t.start(config_for(radio)));
+    api::UpstreamSpec spec;
+    spec.id = 3;
+    spec.bus_tx = 5;
+    spec.bus_rx = 5;
+    spec.transport = api::Transport::udp;
+    spec.tx = "127.0.0.1:9";
+    EXPECT_EQ(spec.tx_queue_capacity, 256u);
+    spec.tx_queue_capacity = 0;
+    EXPECT_EQ(t.l3.upstreams().add(spec).status.error, "EINVAL");
+    spec.tx_queue_capacity = api::k_upstream_tx_queue_capacity_max + 1;
+    EXPECT_EQ(t.l3.upstreams().add(spec).status.error, "EINVAL");
+    spec.tx_queue_capacity = 64;
+    auto added = t.l3.upstreams().add(spec);
+    ASSERT_TRUE(added.ok()) << added.status.error;
+    EXPECT_EQ(added.value.spec().value.tx_queue_capacity, 64u);
 }
 
 // ETIMEDOUT leaves the outcome unknown; a request l3 had not started

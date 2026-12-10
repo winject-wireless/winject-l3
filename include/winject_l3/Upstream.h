@@ -41,6 +41,11 @@ struct Fec
     std::chrono::milliseconds spread{0};
 };
 
+// Longest UpstreamSpec::tx_max_age.
+inline constexpr int k_upstream_tx_max_age_ms_max = 10000;
+// Largest UpstreamSpec::tx_queue_capacity.
+inline constexpr size_t k_upstream_tx_queue_capacity_max = 16384;
+
 enum class Transport
 {
     udp,
@@ -65,6 +70,12 @@ struct UpstreamSpec
     Fec fec;
     size_t quanta = 256;  // scheduler budget, bytes per turn
     size_t rx_queue_capacity = 1024;
+    // Latency limit on the radio TX queue: a datagram or FEC shard queued
+    // longer than this is dropped instead of sent. 0 = no limit (0..10 s).
+    std::chrono::milliseconds tx_max_age{0};
+    // Capacity of the radio TX queue in datagrams or FEC shards (1..16384);
+    // the oldest is dropped when it is full. Fixed for the upstream's life.
+    size_t tx_queue_capacity = 256;
     // If set, a queue upstream hands the app its end here, at add, on l3's
     // thread: store the queue only, l3 calls
     // from here return EDEADLK. With rx, tx and reactor all empty, l3 owns
@@ -116,6 +127,9 @@ struct UpstreamTxStats
     uint64_t fec_packets = 0;
     uint64_t pending_bytes = 0;
     uint64_t pending_packets = 0;
+    // Dropped from the radio TX queue for waiting longer than tx_max_age.
+    uint64_t expired_packets = 0;
+    uint64_t expired_bytes = 0;
 };
 
 // Several fields, applied together to the running upstream. Only these change
@@ -125,6 +139,7 @@ struct UpstreamPatch
 {
     std::optional<Fec> fec;
     std::optional<size_t> quanta;
+    std::optional<std::chrono::milliseconds> tx_max_age;
 };
 
 // A handle to one upstream, by id. Cheap to copy, safe from any thread
@@ -148,8 +163,10 @@ public:
     Status set_fec(const Fec& fec);  // live, from the next FEC block
     Result<size_t> quanta() const;
     Status set_quanta(size_t quanta);
-    // fec and/or quanta, applied to the running upstream (no restart).
-    // Neither: EINVAL.
+    Result<std::chrono::milliseconds> tx_max_age() const;
+    Status set_tx_max_age(std::chrono::milliseconds age);  // live, 0..10 s
+    // fec, quanta and/or tx_max_age, applied to the running upstream (no
+    // restart). None: EINVAL.
     Result<UpstreamSpec> update(const UpstreamPatch& patch);
 
     Result<UpstreamRxStats> rx_stats() const;

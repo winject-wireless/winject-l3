@@ -98,6 +98,15 @@ public:
         return config().fec_timeout_ms;
     }
     void tx_pending_stats(uint64_t* packets, uint64_t* bytes) const;
+    // Radio TX queue age limit (UpstreamConfig::tx_max_age_ms), live.
+    void set_tx_max_age_ms(int ms);
+    int tx_max_age_ms() const
+    {
+        return config().tx_max_age_ms;
+    }
+    // Shards and datagrams dropped from the radio TX queue for waiting longer
+    // than the age limit (not in tx_queue_drops).
+    void tx_queue_expired(uint64_t* packets, uint64_t* bytes) const;
 
     uint64_t app_rx_bytes() const
     {
