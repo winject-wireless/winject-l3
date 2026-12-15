@@ -67,6 +67,10 @@ public:
     void close() override;
     bool send(const uint8_t* mpdu, size_t len) override;
     bool send_owned(bfc::shared_sized_buffer mpdu) override;
+    bool queues_buffers() const override
+    {
+        return true;
+    }
 
     counters_s peek_counters() const override
     {

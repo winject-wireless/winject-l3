@@ -686,6 +686,7 @@ TEST(TxMuxTest, ProducerWakeWhilePacedKeepsArmedTimer)
         }
     } probe{h.reactor(), CountingTimer{h.reactor()}};
     h.mux().start(probe);
+    const auto t0 = std::chrono::steady_clock::now();
     h.up().push_sdu(make_sdu(1400, 0));
     h.up().push_sdu(make_sdu(1400, 1));
     h.run_for(std::chrono::milliseconds(1));
@@ -697,9 +698,27 @@ TEST(TxMuxTest, ProducerWakeWhilePacedKeepsArmedTimer)
         h.up().push_sdu(make_sdu(1400, static_cast<uint8_t>(i)));
         h.run_for(std::chrono::microseconds(500));
     }
+    // The checks need every push inside the second frame's pacing wait
+    // (~12 ms); a slow or instrumented host may not manage that.
+    if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(8))
+    {
+        GTEST_SKIP() << "host too slow to stay inside one pacing interval";
+    }
     EXPECT_EQ(h.received_count(), 1u);
     EXPECT_EQ(probe.timer.arms, arms);
     EXPECT_EQ(probe.timer.cancels, 0u);
     EXPECT_EQ(h.wait_received(6, std::chrono::milliseconds(300)), 6u);
     h.mux().stop();
+}
+
+TEST(TxMuxTest, SentSlotBufferIsReleased)
+{
+    TxMuxHarness h(4096);
+    std::vector<uint8_t> slot(LCHeader::k_len + 100, 0x5a);
+    LCHeader::write(slot.data(), QueueProducer::k_bus, LcType::plain, 0);
+    auto buf = bfc::shared_sized_buffer::copy_from(slot.data(), slot.size());
+    h.up().txq.queue->push(buf);
+    ASSERT_EQ(h.run_for(std::chrono::milliseconds(2)), 1u);
+    // Only the test's handle is left: TxMux keeps no slot buffer after the MPDU.
+    EXPECT_EQ(buf.use_count(), 1);
 }

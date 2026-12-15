@@ -174,8 +174,17 @@ bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares,
     size_t body_total = 0;
     uint8_t n = 0;
 
-    // Releases the previous MPDU's slot buffers; the capacity stays.
+    // Empties the plan on every return: the slot buffers are released once
+    // copied (or dropped), while the vector keeps its capacity.
     plan.clear();
+    struct PlanRelease
+    {
+        std::vector<PlanEntry>& plan;
+        ~PlanRelease()
+        {
+            plan.clear();
+        }
+    } plan_release{plan};
 
     auto try_plan = [&](size_t i) -> bool
     {
@@ -266,12 +275,24 @@ bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares,
     {
         return note_build_fail(body_total);
     }
-    // Built in the buffer the radio queues, so it is not copied again. Mpdu
-    // sets only some header fields: the rest must start zeroed.
-    auto out = bfc::shared_sized_buffer::allocate(mpdu_len);
-    out.resize(mpdu_len);
-    memset(out.u8(), 0, WIFI_HDR_LEN);
-    Mpdu mpdu(out.u8(), mpdu_len);
+    // A radio that queues buffers takes the MPDU built in its own buffer,
+    // without another copy; one that copies anyway gets the scratch buffer.
+    // Mpdu sets only some header fields: the rest must start zeroed.
+    const bool owned = s0.radio->queues_buffers();
+    bfc::shared_sized_buffer out;
+    uint8_t* frame = mpdu_buf;
+    if (owned)
+    {
+        out = bfc::shared_sized_buffer::allocate(mpdu_len);
+        out.resize(mpdu_len);
+        frame = out.u8();
+        if (frame == nullptr || out.size() != mpdu_len)
+        {
+            return note_build_fail(body_total);
+        }
+    }
+    memset(frame, 0, WIFI_HDR_LEN);
+    Mpdu mpdu(frame, mpdu_len);
     for (size_t p = 0; p < plan.size(); p++)
     {
         mpdu.set_slot_payload(static_cast<uint8_t>(p),
@@ -300,7 +321,9 @@ bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares,
     seq->set_seq_num(next_tx_sequence());
     seq->set_fragment_num(0);
     mpdu.set_domain(domain);
-    if (!s0.radio->send_owned(std::move(out)))
+    const bool sent_ok = owned ? s0.radio->send_owned(std::move(out))
+                               : s0.radio->send(mpdu_buf, mpdu_len);
+    if (!sent_ok)
     {
         tx_send_fail_mpdu_total.fetch_add(1, std::memory_order_relaxed);
         tx_send_fail_byt_total.fetch_add(mpdu_len, std::memory_order_relaxed);
