@@ -66,6 +66,11 @@ public:
     bool register_forward() override;
     void close() override;
     bool send(const uint8_t* mpdu, size_t len) override;
+    bool send_owned(bfc::shared_sized_buffer mpdu) override;
+    bool queues_buffers() const override
+    {
+        return true;
+    }
 
     counters_s peek_counters() const override
     {
@@ -99,6 +104,7 @@ private:
     static void through_gate(const std::shared_ptr<Gate>& gate, Fn&& fn);
 
     bool push_wifi_tx(const uint8_t* data, size_t len);
+    bool push_wifi_tx(bfc::shared_sized_buffer buf);
     void on_wifi_rx();
 
     std::shared_ptr<Gate> gate = std::make_shared<Gate>();

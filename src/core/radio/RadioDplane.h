@@ -48,6 +48,20 @@ public:
     virtual bool register_forward() = 0;
     virtual void close() = 0;
     virtual bool send(const uint8_t* mpdu, size_t len) = 0;
+    // True when the transport queues MPDU buffers (send_owned() takes the
+    // caller's buffer without copying). A transport that copies anyway, like
+    // a socket, says false: the caller then builds in its own scratch buffer
+    // and uses send().
+    virtual bool queues_buffers() const
+    {
+        return false;
+    }
+    // Sends an MPDU the caller built in its own buffer. The default copies
+    // via send().
+    virtual bool send_owned(bfc::shared_sized_buffer mpdu)
+    {
+        return send(mpdu.u8(), mpdu.size());
+    }
     virtual counters_s peek_counters() const = 0;
 
     void set_fcs_mode(RadioFcsMode mode)
