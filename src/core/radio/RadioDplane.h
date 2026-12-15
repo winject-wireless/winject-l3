@@ -48,6 +48,12 @@ public:
     virtual bool register_forward() = 0;
     virtual void close() = 0;
     virtual bool send(const uint8_t* mpdu, size_t len) = 0;
+    // Sends an MPDU the caller built in its own buffer. A transport that
+    // queues buffers takes it without copying; the default copies via send().
+    virtual bool send_owned(bfc::shared_sized_buffer mpdu)
+    {
+        return send(mpdu.u8(), mpdu.size());
+    }
     virtual counters_s peek_counters() const = 0;
 
     void set_fcs_mode(RadioFcsMode mode)

@@ -228,6 +228,15 @@ void WifiQueue::close()
 
 bool WifiQueue::push_wifi_tx(const uint8_t* data, size_t len)
 {
+    if (data == nullptr || len == 0)
+    {
+        return false;
+    }
+    return push_wifi_tx(bfc::shared_sized_buffer::copy_from(data, len));
+}
+
+bool WifiQueue::push_wifi_tx(bfc::shared_sized_buffer buf)
+{
     std::shared_ptr<DplaneQueue> tx_queue;
     std::shared_ptr<DplaneReactor> cv;
     {
@@ -239,12 +248,11 @@ bool WifiQueue::push_wifi_tx(const uint8_t* data, size_t len)
         tx_queue = wifi_tx;
         cv = cv_reactor;
     }
-    if (!tx_queue || !cv || data == nullptr || len == 0)
+    if (!tx_queue || !cv || buf.empty())
     {
         return false;
     }
-    const size_t before =
-        tx_queue->push(bfc::shared_sized_buffer::copy_from(data, len));
+    const size_t before = tx_queue->push(std::move(buf));
     const size_t capacity = tx_queue->capacity();
     if (capacity != 0 && before == capacity)
     {
@@ -264,7 +272,17 @@ bool WifiQueue::send(const uint8_t* mpdu, size_t len)
     {
         return false;
     }
-    if (!push_wifi_tx(mpdu, len))
+    return send_owned(bfc::shared_sized_buffer::copy_from(mpdu, len));
+}
+
+bool WifiQueue::send_owned(bfc::shared_sized_buffer mpdu)
+{
+    const size_t len = mpdu.size();
+    if (len < 24 || len > k_tx_mpdu_max)
+    {
+        return false;
+    }
+    if (!push_wifi_tx(std::move(mpdu)))
     {
         return false;
     }

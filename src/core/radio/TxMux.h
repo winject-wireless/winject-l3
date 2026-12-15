@@ -10,6 +10,7 @@
 #include <atomic>
 #include <bfc/config.hpp>
 #include <bfc/function.hpp>
+#include <bfc/shared_sized_buffer.hpp>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -88,7 +89,10 @@ private:
     void on_reactor(const std::shared_ptr<ReactorState>& state, bool wake);
     bool has_pending_tx_locked() const;
     void init_schedule_shares(std::vector<size_t>& shares) const;
-    bool emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares);
+    // Sends one MPDU led by entry `primary`. `now` is the caller's clock read:
+    // pacing compares it with next_tx_at and sets pacing_blocked on refusal.
+    bool emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares,
+                   std::chrono::steady_clock::time_point now);
     bool note_build_fail(size_t body_bytes);
     uint32_t frame_interval_us(size_t psdu_bytes) const;
     void update_pacing_credit_locked();
@@ -109,7 +113,15 @@ private:
     uint16_t domain = 0;
     std::chrono::steady_clock::time_point next_tx_at{};
     size_t next = 0;
-    uint8_t mpdu_buf[WIFI_RADIO_INJECT_MAX]{};
+    // Reused across turns so a turn and an MPDU allocate nothing of their own.
+    struct PlanEntry
+    {
+        size_t entry_index = 0;
+        bfc::shared_sized_buffer slot_payload;
+        size_t slot_bytes = 0;
+    };
+    std::vector<PlanEntry> plan;
+    std::vector<size_t> schedule_shares;
     uint64_t air_bytes_interval = 0;
     std::atomic<uint64_t> tx_send_fail_mpdu_total{0};
     std::atomic<uint64_t> tx_send_fail_byt_total{0};

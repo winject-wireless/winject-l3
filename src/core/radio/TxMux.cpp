@@ -14,16 +14,6 @@
 #include <string.h>
 #include <utility>
 
-namespace
-{
-struct TxMpduEntryPlan
-{
-    size_t entry_index = 0;
-    bfc::shared_sized_buffer slot_payload;
-    size_t slot_bytes = 0;
-};
-}  // namespace
-
 namespace winject::core
 {
 
@@ -44,6 +34,7 @@ TxMux::TxMux(RadioUpstreamTable& table)
     : queue_wake(std::make_shared<QueueWake>()), table(table)
 {
     queue_wake->owner = this;
+    plan.reserve(WIFI_PDU_SLOTS);
 }
 std::shared_ptr<BoundedLossyQueue> TxMux::make_tx_queue(size_t capacity)
 {
@@ -152,7 +143,8 @@ bool TxMux::note_build_fail(size_t body_bytes)
     return false;
 }
 
-bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares)
+bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares,
+                      std::chrono::steady_clock::time_point now)
 {
     auto& entries = table.entries();
     if (primary >= entries.size() || domain == 0)
@@ -173,7 +165,6 @@ bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares)
         schedule_shares[primary] = 0;
         return false;
     }
-    const auto now = std::chrono::steady_clock::now();
     if (now < next_tx_at)
     {
         pacing_blocked = true;
@@ -183,7 +174,8 @@ bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares)
     size_t body_total = 0;
     uint8_t n = 0;
 
-    std::vector<TxMpduEntryPlan> plan;
+    // Releases the previous MPDU's slot buffers; the capacity stays.
+    plan.clear();
 
     auto try_plan = [&](size_t i) -> bool
     {
@@ -249,7 +241,7 @@ bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares)
             return false;
         }
 
-        TxMpduEntryPlan entry;
+        PlanEntry entry;
         entry.entry_index = i;
         entry.slot_payload = std::move(slot_payload);
         entry.slot_bytes = pulled;
@@ -270,11 +262,16 @@ bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares)
     }
 
     const size_t mpdu_len = WIFI_HDR_LEN + body_total;
-    if (mpdu_len > sizeof(mpdu_buf))
+    if (mpdu_len > WIFI_RADIO_INJECT_MAX)
     {
         return note_build_fail(body_total);
     }
-    Mpdu mpdu(mpdu_buf, mpdu_len);
+    // Built in the buffer the radio queues, so it is not copied again. Mpdu
+    // sets only some header fields: the rest must start zeroed.
+    auto out = bfc::shared_sized_buffer::allocate(mpdu_len);
+    out.resize(mpdu_len);
+    memset(out.u8(), 0, WIFI_HDR_LEN);
+    Mpdu mpdu(out.u8(), mpdu_len);
     for (size_t p = 0; p < plan.size(); p++)
     {
         mpdu.set_slot_payload(static_cast<uint8_t>(p),
@@ -303,7 +300,7 @@ bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares)
     seq->set_seq_num(next_tx_sequence());
     seq->set_fragment_num(0);
     mpdu.set_domain(domain);
-    if (!s0.radio->send(mpdu_buf, mpdu_len))
+    if (!s0.radio->send_owned(std::move(out)))
     {
         tx_send_fail_mpdu_total.fetch_add(1, std::memory_order_relaxed);
         tx_send_fail_byt_total.fetch_add(mpdu_len, std::memory_order_relaxed);
@@ -320,7 +317,7 @@ bool TxMux::emit_mpdu(size_t primary, std::vector<size_t>& schedule_shares)
     const auto floor_time = now - std::chrono::microseconds(pacing_credit_us);
     next_tx_at = std::max(next_tx_at, floor_time) +
                   std::chrono::microseconds(interval_us);
-    for (const TxMpduEntryPlan& entry_plan : plan)
+    for (const PlanEntry& entry_plan : plan)
     {
         auto& s = entries[entry_plan.entry_index];
         if (entry_plan.slot_bytes <= schedule_shares[entry_plan.entry_index])
@@ -348,9 +345,11 @@ bool TxMux::tick_impl()
     {
         return false;
     }
-    std::vector<size_t> schedule_shares;
     size_t emitted = 0;
     constexpr size_t k_max_frames_per_turn = 8;
+    // One clock read per turn and one per MPDU sent: pacing only opens with
+    // time, so once it refuses a frame nothing else can go this turn.
+    auto now = std::chrono::steady_clock::now();
     // Each round gives every upstream its scheduler budget; budgets weight
     // upstreams against each other and do not cap the rate. Rounds repeat
     // until pacing closes or a round sends nothing.
@@ -366,7 +365,7 @@ bool TxMux::tick_impl()
             for (size_t n = 0; n < entries.size(); n++)
             {
                 const size_t i = (next + n) % entries.size();
-                if (emit_mpdu(i, schedule_shares))
+                if (emit_mpdu(i, schedule_shares, now))
                 {
                     progress = true;
                     sent = true;
@@ -375,6 +374,11 @@ bool TxMux::tick_impl()
                     {
                         return true;
                     }
+                    now = std::chrono::steady_clock::now();
+                }
+                else if (pacing_blocked)
+                {
+                    return true;
                 }
             }
         }
@@ -592,13 +596,25 @@ void TxMux::on_reactor(const std::shared_ptr<ReactorState>& state, bool wake)
         std::lock_guard<std::mutex> lock(wake_mu);
         state->wake_pending = false;
     }
+    apply_events(take_events());
+    // A producer's wake while pacing holds the next frame: the armed timer
+    // already fires at next_tx_at (only a turn moves it, and configure() /
+    // set_phy_mode() reset it to now), so this turn could send nothing. Keep
+    // the timer instead of cancelling and re-arming it on every push.
+    if (wake && state->timer)
+    {
+        std::lock_guard<std::mutex> lock(table.mutex());
+        if (std::chrono::steady_clock::now() < next_tx_at)
+        {
+            return;
+        }
+    }
     ++state->generation;
     if (state->timer)
     {
         state->cancel(*state->timer);
     }
     state->timer.reset();
-    apply_events(take_events());
     bool again;
     std::chrono::steady_clock::time_point deadline;
     {
