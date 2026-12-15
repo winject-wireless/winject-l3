@@ -113,7 +113,8 @@ private:
     uint16_t domain = 0;
     std::chrono::steady_clock::time_point next_tx_at{};
     size_t next = 0;
-    // MPDU scratch for a radio that copies on send (see RadioDplane::queues_buffers).
+    // MPDU scratch for a radio that copies on send (see
+    // RadioDplane::queues_buffers).
     uint8_t mpdu_buf[WIFI_RADIO_INJECT_MAX]{};
     // Reused across turns: a turn and its plan allocate no vectors. emit_mpdu
     // empties the plan on return, so no slot buffer outlives its MPDU.
